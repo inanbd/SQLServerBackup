@@ -21,6 +21,12 @@ public static class ServiceCliHandler
         {
             case "--install-service":
             {
+                if (args.Length == 1 && ServiceManager.HasEmbeddedService)
+                {
+                    var (embeddedCode, embeddedLog) = ServiceManager.InstallEmbeddedService();
+                    exitCode = ReportResult("install", embeddedCode, embeddedLog);
+                    return true;
+                }
                 var serviceExe = args.Length > 1 ? args[1] : ServiceManager.FindServiceExecutable();
                 if (serviceExe is null)
                 {

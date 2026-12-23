@@ -19,6 +19,12 @@
     <PackageReference Include="System.ServiceProcess.ServiceController" Version="8.0.1" />
   </ItemGroup>
 
+  <!-- Portable build: scripts/publish.ps1 passes a zip of the published service, which is
+       embedded so one .exe can install the service (see ServiceManager.InstallEmbeddedService). -->
+  <ItemGroup Condition="'$(ServicePackage)' != ''">
+    <EmbeddedResource Include="$(ServicePackage)" LogicalName="SqlBackup.Service.zip" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\SqlBackup.Core\SqlBackup.Core.csproj" />
   </ItemGroup>

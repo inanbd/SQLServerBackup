@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
 using System.ServiceProcess;
 using System.Text;
 using SqlBackup.Core;
@@ -46,6 +47,12 @@ public sealed class ServiceManager
     /// </summary>
     public static string StableServiceDir =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "SqlBackup", "Service");
+
+    private const string EmbeddedServicePackage = "SqlBackup.Service.zip";
+
+    /// <summary>True in the portable build, which carries the published service inside the executable.</summary>
+    public static bool HasEmbeddedService =>
+        typeof(ServiceManager).Assembly.GetManifestResourceInfo(EmbeddedServicePackage) is not null;
 
     /// <summary>Locates SqlBackup.Service.exe next to the app (installer layout), in the dev tree, or the stable copy.</summary>
     public static string? FindServiceExecutable()
@@ -112,9 +119,7 @@ public sealed class ServiceManager
                 "for example: dotnet publish src/SqlBackup.Service -c Release -r win-x64 --self-contained true");
         }
 
-        // Idempotent reinstall: ignore failures for the not-yet-installed case.
-        RunSc(log, "stop", ServiceConstants.ServiceName);
-        RunSc(log, "delete", ServiceConstants.ServiceName);
+        RemoveExistingService(log);
 
         // Never register a service inside a user profile or ClickOnce cache — those paths
         // are per-user, change between publishes, and vanish on profile cleanup. Copy the
@@ -137,6 +142,57 @@ public sealed class ServiceManager
             }
         }
 
+        return RegisterAndStart(log, installExe);
+    }
+
+    /// <summary>
+    /// Portable build: unpacks the embedded service straight into <see cref="StableServiceDir"/>
+    /// and registers it. Runs elevated, and never goes through a user-writable temp folder,
+    /// because the service runs as LocalSystem.
+    /// </summary>
+    public static (int ExitCode, string Log) InstallEmbeddedService()
+    {
+        var log = new StringBuilder();
+        RemoveExistingService(log);
+        try
+        {
+            log.AppendLine($"Unpacking service files to {StableServiceDir}");
+            using var package = typeof(ServiceManager).Assembly.GetManifestResourceStream(EmbeddedServicePackage)
+                                ?? throw new InvalidOperationException("This build does not contain the service.");
+            using var archive = new ZipArchive(package, ZipArchiveMode.Read);
+            Directory.CreateDirectory(StableServiceDir);
+            archive.ExtractToDirectory(StableServiceDir, overwriteFiles: true);
+        }
+        catch (Exception ex)
+        {
+            return (3, log + $"Could not unpack the service to {StableServiceDir}: {ex.Message}");
+        }
+        return RegisterAndStart(log, Path.Combine(StableServiceDir, "SqlBackup.Service.exe"));
+    }
+
+    /// <summary>Idempotent reinstall: failures are ignored for the not-yet-installed case.</summary>
+    private static void RemoveExistingService(StringBuilder log)
+    {
+        RunSc(log, "stop", ServiceConstants.ServiceName);
+        // "sc stop" only requests the stop; the files stay locked until the process has exited.
+        try
+        {
+            using var controller = new ServiceController(ServiceConstants.ServiceName);
+            controller.WaitForStatus(ServiceControllerStatus.Stopped, TimeSpan.FromSeconds(45));
+        }
+        catch (InvalidOperationException)
+        {
+            // Not installed.
+        }
+        catch (System.ServiceProcess.TimeoutException)
+        {
+            log.AppendLine("The running service did not stop within 45 seconds.");
+        }
+        RunSc(log, "delete", ServiceConstants.ServiceName);
+    }
+
+    private static (int ExitCode, string Log) RegisterAndStart(StringBuilder log, string installExe)
+    {
         var create = RunSc(log, "create", ServiceConstants.ServiceName,
             "binPath=", Quote(installExe),
             "start=", "auto",

@@ -31,6 +31,13 @@ public sealed class ServiceCommands
 
     private async Task InstallAsync()
     {
+        // Portable build: the elevated relaunch unpacks its own copy of the service.
+        if (ServiceManager.HasEmbeddedService)
+        {
+            await RunVerbAsync("--install-service");
+            return;
+        }
+
         var serviceExe = ServiceManager.FindServiceExecutable();
         if (serviceExe is null)
         {

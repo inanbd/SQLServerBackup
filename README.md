@@ -138,7 +138,7 @@ Requires the **.NET 8 SDK**.
 ```powershell
 dotnet build SqlServerBackup.sln       # everything (Windows)
 dotnet test  SqlServerBackup.sln       # core tests incl. an in-process service E2E, plus website tests
-pwsh scripts/publish.ps1               # publish/Service + publish/App (+ installer if ISCC found)
+pwsh scripts/publish.ps1               # publish/Service, App and Portable (+ installer if ISCC found)
 ```
 
 Core, Service and the tests are cross-platform (`net8.0`) — CI on Linux works,
@@ -148,11 +148,22 @@ targets `net8.0-windows`; it cross-compiles on Linux with Microsoft's SDK build
 
 ## Installing
 
-**Installer (recommended):** build `installer/SqlBackup.iss` with Inno Setup 6
-(`scripts/publish.ps1` does it when ISCC is installed). The installer copies the
+Both downloads are on the [releases page](https://github.com/inanbd/SQLServerBackup/releases)
+and include the .NET runtime.
+
+**Installer (recommended):** `SqlBackupSetup-<version>.exe`, built from
+`installer/SqlBackup.iss` with Inno Setup 6 (`scripts/publish.ps1` does it when
+ISCC is installed). The installer copies the
 service + app under `Program Files\SqlBackup`, creates `%ProgramData%\SqlBackup`
 with user-writable permissions, registers **SqlBackupService** (auto-start,
 crash auto-restart) and starts it.
+
+**Portable:** `SqlBackup-<version>-portable.exe` is the control panel as one file
+with the service packed inside. Run it from any folder; jobs can run on demand
+without installing anything. For scheduled backups use *Settings → Install
+service*, which unpacks the service to `Program Files\SqlBackup\Service` and
+registers it. Settings and history live in `%ProgramData%\SqlBackup`, as with
+the installer.
 
 **Manual / dev:** build, then use *Settings → Install service* inside the app
 (elevates via UAC and points `sc create` at the built `SqlBackup.Service.exe`),
