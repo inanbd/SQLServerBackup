@@ -29,12 +29,14 @@ public sealed class IpcServer : BackgroundService
     {
         _log.LogInformation("IPC server listening on pipe '{Pipe}'", IpcProtocol.PipeName);
 
+        NamedPipeServerStream? next = null;
         while (!stoppingToken.IsCancellationRequested)
         {
             NamedPipeServerStream server;
             try
             {
-                server = CreateServerStream();
+                server = next ?? CreateServerStream();
+                next = null;
             }
             catch (Exception ex)
             {
@@ -65,8 +67,24 @@ public sealed class IpcServer : BackgroundService
                 continue;
             }
 
+            // Open the next listener before serving this client. On Unix all instances share
+            // one listening socket that closes with the last instance, so a gap here resets
+            // clients that are already queued for the next request.
+            try
+            {
+                next = CreateServerStream();
+            }
+            catch (Exception ex)
+            {
+                // Typically all pipe instances are busy; the loop retries with a delay.
+                _log.LogDebug(ex, "Could not pre-create the next IPC pipe instance");
+            }
+
             _ = HandleClientAsync(server, stoppingToken);
         }
+
+        if (next is not null)
+            await next.DisposeAsync();
 
         _log.LogInformation("IPC server stopped");
     }
