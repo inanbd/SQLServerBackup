@@ -146,6 +146,17 @@ including the end-to-end IPC test (named pipes map to Unix sockets). The WPF app
 targets `net8.0-windows`; it cross-compiles on Linux with Microsoft's SDK build
 (`EnableWindowsTargeting` is already set) but only runs on Windows.
 
+## Releasing
+
+1. Set the version in `Directory.Build.props` and `installer/SqlBackup.iss`, and
+   describe it in `docs/release-notes/<version>.md`.
+2. Merge to the default branch, then on GitHub open *Actions → Release → Run workflow*.
+
+The [workflow](.github/workflows/release.yml) builds the installer and the portable
+executable on Windows, runs the tests, installs and uninstalls both
+(`scripts/smoke-test.ps1`), then creates the tag `v<version>` and the GitHub release.
+Pull requests run the same steps without publishing.
+
 ## Installing
 
 Both downloads are on the [releases page](https://github.com/inanbd/SQLServerBackup/releases)

@@ -1,0 +1,103 @@
+name: Release
+
+# Pull requests build, test and trial-install the release files without publishing.
+# "Run workflow" on the Actions tab does the same and then publishes the version
+# from Directory.Build.props as a GitHub release.
+on:
+  workflow_dispatch:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Build and test on Windows
+    runs-on: windows-latest
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.collect.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Test
+        run: dotnet test SqlServerBackup.sln -c Release
+
+      - name: Install Inno Setup 6
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --version 6.7.1 --no-progress -y
+          }
+
+      - name: Build installer and portable executable
+        run: ./scripts/publish.ps1
+
+      - name: Collect release files
+        id: collect
+        run: |
+          $version = ([xml](Get-Content Directory.Build.props)).Project.PropertyGroup.Version
+          New-Item -ItemType Directory dist | Out-Null
+          Copy-Item "installer/Output/SqlBackupSetup-$version.exe", "publish/Portable/SqlBackup-$version-portable.exe" dist
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      - name: Smoke test
+        timeout-minutes: 10
+        run: ./scripts/smoke-test.ps1 -Directory dist -Version ${{ steps.collect.outputs.version }}
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: release-files
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  release:
+    name: Publish release
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: release-files
+          path: dist
+
+      - name: Prepare release notes
+        run: |
+          notes="docs/release-notes/$VERSION.md"
+          if [ ! -f "$notes" ]; then
+            echo "::error::Describe this version in $notes first."
+            exit 1
+          fi
+          {
+            cat "$notes"
+            printf '\n## SHA-256\n\n```\n'
+            (cd dist && sha256sum -- *.exe)
+            printf '```\n'
+          } > notes.md
+          cat notes.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v$VERSION" dist/*.exe \
+            --target "$GITHUB_SHA" \
+            --title "SQL Server Backup Suite $VERSION" \
+            --notes-file notes.md
